@@ -6,7 +6,7 @@ using RomVaultCore.Scanner;
 using System.Diagnostics;
 var clock=Stopwatch.StartNew();
 var cwd=Environment.CurrentDirectory;
-var tmp=Directory.CreateTempSubdirectory("paged-large-");
+var tmp=Directory.CreateTempSubdirectory("desktop-large-");
 try{
  Environment.CurrentDirectory=tmp.FullName;
  Settings.rvSettings=Settings.SetDefaults(out _);
@@ -58,9 +58,20 @@ try{
  DB.DirRoot=null;
  void Show(string msg)=>Console.WriteLine($"{clock.Elapsed} {msg} peak {Process.GetCurrentProcess().PeakWorkingSet64:N0}");
  Show($"Generated {new FileInfo(path).Length} bytes");
- using var b=new CacheBrowser(path,default); Show($"Indexed {b.Root.Files}");
- using var updated=b.FindAndFix(b.ReadPage(b.Root,0,default),s=>{Show(s);return true;},default,new Progress<string>(s=>{if(!s.StartsWith("Finding fixes")&&!s.StartsWith("Applying repairs"))Show(s);}));
- if(updated.Root.Files!=75385000||updated.Root.Present!=75385000)throw new Exception("incorrect final size "+updated.Root.Files+" "+updated.Root.Present);
+ DB.ReadForDesktop(new ThreadWorker(null));
+ Show("Desktop tree indexed");
+ if(DB.DirRoot.Child(0).Child(n).Child(999).Size!=2048)throw new Exception("page");
+ void Run(WorkerStart start){
+    var w=new ThreadWorker(start){wReport=m=>{if(m is bgwShowError e)Console.WriteLine(e.error);}};
+    w.Start();
+    if(w.CancellationPending)throw new Exception("worker failed");
+ }
+ Run(RomVaultCore.FindFix.FindFixes.ScanFiles);
+ if(DB.DirRoot.DirStatus.CountCanBeFixed()!=n) throw new Exception("wrong fix count "+DB.DirRoot.DirStatus.CountCanBeFixed());
+ Show("Plan visible");
+ Run(RomVaultCore.FixFile.Fix.PerformFixes);
+ if(DB.DirRoot.DirStatus.CountCorrect()+DB.DirRoot.DirStatus.CountInToSort()!=75385000)throw new Exception("wrong file totals");
+ if(DB.DirRoot.Child(0).Child(n).Child(999).Size!=2048)throw new Exception("reopened page");
  for(int i=0;i<n;i++){
   if(!File.ReadAllBytes(Path.Combine(rom.FullName,$"target{i:D6}.bin")).SequenceEqual(BitConverter.GetBytes(i)))throw new Exception("bytes");
  }

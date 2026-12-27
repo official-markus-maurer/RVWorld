@@ -5,98 +5,87 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Threading;
-using Avalonia.Interactivity;
 using RomVaultAv.Views;
+using RomVaultAv.ViewModels;
 using RomVaultCore;
 using RomVaultCore.RvDB;
+
 AppBuilder.Configure<RomVaultAv.App>().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
-RepairStatus.InitStatusCheck();
-Settings.rvSettings=new Settings {DatRules=new(),DirMappings=new(),IgnoreFilesRegex=new(), DoNotReportFeedback=true};
-var root=new RvFile(FileType.Dir){Name="Root",DatStatus=DatStatus.InDatCollect, Tree=new RvTreeRow()};
-var sub=new RvFile(FileType.Dir){Name="RomVault",DatStatus=DatStatus.InDatCollect,Tree=new RvTreeRow()};
-root.ChildAdd(sub);
-var game=new RvFile(FileType.Zip){Name="Game",DatStatus=DatStatus.InDatCollect,Game=new RvGame("Game")};
-sub.ChildAdd(game);
-for(int i=0;i<2050;i++){
- var f=new RvFile(FileType.FileZip){Name=$"Part.{i:D5}", DatStatus=DatStatus.InDatCollect,Size=187, CRC=new byte[4], SHA1=new byte[20], MD5=new byte[16], AltSize=9, AltSHA1=new byte[20], Merge="m",Status="baddump",CHDVersion=3,ZipFileIndex=i,ZipFileHeaderPosition=1234};
- game.ChildAdd(f,i);
+string cwd = Environment.CurrentDirectory;
+var tmp = Directory.CreateTempSubdirectory();
+try
+{
+    Environment.CurrentDirectory = tmp.FullName;
+    Settings.checkdirs();
+    Settings.rvSettings = Settings.SetDefaults(out _);
+    RepairStatus.InitStatusCheck();
+    DB.Read(new ThreadWorker(null));
+    var rom=DB.DirRoot.Child(0);
+    var ts=DB.DirRoot.Child(1);
+    var dir=new RvFile(FileType.Dir){Tree=new RvTreeRow(),DatStatus=DatStatus.InDatCollect,Name="Games"};
+    rom.ChildAdd(dir);
+    var file=new RvFile(FileType.File){Name="target.bin", Size=9,CRC=[0xcb,0xf4,0x39,0x26]};
+    file.FileStatusSet(FileStatus.SizeFromDAT|FileStatus.CRCFromDAT);
+    file.SetDatGotStatus(DatStatus.InDatCollect,GotStatus.NotGot);
+    dir.ChildAdd(file);
+    string destination=file.FullName;
+    Directory.CreateDirectory(dir.FullName);
+    Directory.CreateDirectory(ts.FullName);
+    File.WriteAllText(Path.Combine(ts.FullName,"source.bin"),"123456789");
+    var other=new RvFile(FileType.Dir){Tree=new RvTreeRow(),Name="Z",DatStatus=DatStatus.InDatCollect};
+    other.Tree.SetChecked(RvTreeRow.TreeSelect.UnSelected,true);
+    rom.ChildAdd(other);
+    var game=new RvFile(FileType.Zip){Name="Archive",DatStatus=DatStatus.InDatCollect,Game=new RvGame("Archive")};
+    other.ChildAdd(game);
+    for(int i=0;i<2050;i++){
+        var f=new RvFile(FileType.FileZip){Name=$"Part.{i:D5}", DatStatus=DatStatus.InDatCollect,Size=187, CRC=BitConverter.GetBytes(i+80000), SHA1=new byte[20], MD5=new byte[16], AltSize=9, AltSHA1=new byte[20], Merge="m",Status="baddump",CHDVersion=3,ZipFileIndex=i,ZipFileHeaderPosition=1234};
+        game.ChildAdd(f,i);
+    }
+    DB.Write(); DB.DirRoot=null;
+    var vm=new MainWindowViewModel();
+    void Check(bool ok,string message){if(!ok)throw new Exception(message);}
+    void Wait(Func<bool> done){
+        for(int i=0;i<5000;i++){
+            Dispatcher.UIThread.RunJobs();
+            if(done())return;
+            Thread.Sleep(3);
+        }
+        throw new Exception("Timeout " + (vm.ScanRomsWindow?.DataContext as ProgressWindowViewModel)?.Line1+" "+(vm.FindFixesWindow?.DataContext as ProgressWindowViewModel)?.Line1+" "+(vm.FixFilesWindow?.DataContext as ProgressWindowFixViewModel)?.Line1);
+    }
+    var load=vm.LoadAsync(new Progress<string>(Console.WriteLine));
+    Wait(()=>load.IsCompleted);load.GetAwaiter().GetResult();
+    Check(DB.UsesFilePages && vm.Tree.Children.Count==2,"normal load");
+    var window=new MainWindowView{DataContext=vm};window.Show();
+    var folder=vm.Tree.Children[0].Children[1];
+    vm.Tree.SelectedNode=folder;vm.Tree.OnRowSelected(folder);
+    vm.GameGrid.SelectedGame=vm.GameGrid.Games.Single();
+    Check(vm.RomGrid.Roms.Count==2050 && vm.RomGrid.Roms.Last().rName.StartsWith("Part.02049") && vm.RomGrid.Roms[0].tFile.ZipFileIndex==0,"archive grid");
+    Console.WriteLine("Normal window, tree, game grid and archive paging passed");
+    var selected=vm.Tree.Children[0].Children[0];
+    vm.Tree.SelectedNode=selected;vm.Tree.OnRowSelected(selected);
+    vm.TopMenu.ScanRomsLevel2Command.Execute(null);
+    Wait(()=>!vm.Working);
+    Check(vm.Tree.SelectedNode?.Name.StartsWith("Games")==true,"selection after scan");
+    Check(DB.DirRoot.Child(1).ChildCount==1,"source scan");
+    vm.TopMenu.FindFixesCommand.Execute(null);
+    Wait(()=>!vm.Working);
+    Check(DB.DirRoot.DirStatus.CountCanBeFixed()==1 && !File.Exists(destination),"preview");
+    Check(vm.RomGrid.Roms.Single().tFile.RepStatus==RepStatus.CanBeFixed,"preview grid");
+    vm.Tree.Children[0].Children[0].SetChecked(false,true);
+    Check(DB.DirRoot.DirStatus.CountCanBeFixed()==0,"stale fixes");
+    vm.Tree.Children[0].Children[0].SetChecked(true,true);
+    vm.FindFixes();Wait(()=>!vm.Working);
+    vm.Tree.Children[0].Children[1].IsExpanded=false;
+    vm.FixFiles(true);Wait(()=>!vm.Working);
+    Check(File.ReadAllText(destination)=="123456789","bytes");
+    Check(!vm.Tree.Children[0].Children[1].IsExpanded,"expansion during preview");
+    Check(vm.RomGrid.Roms.Single().tFile.RepStatus==RepStatus.Correct,"correct grid");
+    Console.WriteLine("Scan, find, selection invalidation, retry, fix and post-save selection passed");
+    vm.AddToSort(Directory.CreateDirectory("extra").FullName);
+    Check(vm.Tree.Children.Count==3 && DB.DirRoot.Child(0).Child(1).Child(0).Child(2049).Name=="Part.02049","metadata save");
+    DB.Read(new ThreadWorker(null));
+    Check(DB.DirRoot.Child(0).Child(0).Child(0).GotStatus==GotStatus.Got && DB.DirRoot.Child(1).ChildCount==0 && DB.DirRoot.ChildCount==3,"standard reader");
+    Console.WriteLine("ToSort addition and original v3 reader passed");
+    window.Hide();
 }
-using(var w=new BinaryWriter(File.Create("test.cache"))){w.Write(3);root.Write(w);w.Write(0x15a600dda7UL);}
-var view=new CacheBrowserWindow("test.cache");
-view.Show();
-T Ctrl<T>(string name) where T:Control => view.FindControl<T>(name);
-void Wait(Func<bool> done){
- for(int i=0;i<2000;i++){Dispatcher.UIThread.RunJobs();if(done()) return; Thread.Sleep(3);}
- throw new Exception("Timeout "+Ctrl<SelectableTextBlock>("Details").Text);
-}
-void Click(string name){
- var b=Ctrl<Button>(name);
- if(!b.IsEffectivelyEnabled)throw new Exception(name+" disabled");
- b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
- Wait(()=>Ctrl<StackPanel>("Navigation").IsEnabled);
-}
-Wait(()=>Ctrl<StackPanel>("Navigation").IsEnabled);
-if (Ctrl<Button>("ToggleFolder").IsEffectivelyEnabled)throw new Exception("unconfigured allowed");
-Click("OpenEntry");Click("OpenEntry");
-var grid=Ctrl<DataGrid>("Entries");
-if(grid.ItemsSource.Cast<CacheEntry>().Count()!=1024)throw new Exception("first");
-Click("Next");Click("Next");
-if(grid.ItemsSource.Cast<CacheEntry>().Count()!=2 || grid.ItemsSource.Cast<CacheEntry>().Last().Name!="Part.02049")throw new Exception("last");
-Click("Previous");Click("Up");Click("Up");view.Close();
-using(var b=new CacheBrowser("test.cache",default)) {
- if(b.Root.Missing!=2050) throw new Exception("summary");
- try{b.ReadPage(b.Root,1,default);throw new Exception("bounds");}catch(ArgumentOutOfRangeException){}
-}
-try{using var cancel=new CacheBrowser("test.cache",new CancellationToken(true));throw new Exception("cancel");}catch(OperationCanceledException){}
-using(var f=File.OpenWrite("test.cache"))f.SetLength(f.Length-2);
-try{using var bad=new CacheBrowser("test.cache",default);throw new Exception("bad");}catch(EndOfStreamException){}
-Console.WriteLine("headless navigation, page boundaries, counts, cancellation, truncated cache OK");
-var origdir=Environment.CurrentDirectory;
-var sandbox=Directory.CreateTempSubdirectory();
-try{
- Environment.CurrentDirectory=sandbox.FullName;
- Settings.rvSettings=Settings.SetDefaults(out _);
- Settings.rvSettings.CacheFile="Configured.cache";
- Directory.CreateDirectory("config");Settings.WriteConfig();
- string path=Path.GetFullPath(Settings.rvSettings.CacheFile);
- DB.Read(new ThreadWorker(null));
- var target=new RvFile(FileType.Dir){Tree=new RvTreeRow(),DatStatus=DatStatus.InDatCollect,Name="Games"};
- DB.DirRoot.Child(0).ChildAdd(target);
- var file=new RvFile(FileType.File){Name="target.bin",Size=9,CRC=[0xcb,0xf4,0x39,0x26]};
- file.FileStatusSet(FileStatus.SizeFromDAT|FileStatus.CRCFromDAT);
- file.SetDatGotStatus(DatStatus.InDatCollect,GotStatus.NotGot);
- target.ChildAdd(file);
- string dest=Path.GetFullPath(file.FullName);
- Directory.CreateDirectory(target.FullName);
- Directory.CreateDirectory("ToSort");
- File.WriteAllText("ToSort/test.bin","123456789");
- DB.Write(); DB.DirRoot=null;
- Environment.CurrentDirectory=origdir;
- view=new CacheBrowserWindow(path); view.Show();
- Wait(()=>Ctrl<StackPanel>("Navigation").IsEnabled);
- if(Environment.CurrentDirectory!=sandbox.FullName)throw new Exception("wrong settings directory");
- grid=Ctrl<DataGrid>("Entries");
- Click("WholeCollection");
- if(!Ctrl<SelectableTextBlock>("SelectionInfo").Text.Contains("ToSort")||!Ctrl<SelectableTextBlock>("SelectionInfo").Text.Contains("RomVault"))throw new Exception("incomplete roots");
- Click("ClearSelection");
- Click("OpenEntry");Click("ToggleFolder");Click("Up");grid.SelectedIndex=1;Click("ToggleFolder");
- Click("Scan");
- if(!File.Exists(path+"Backup") || !Ctrl<SelectableTextBlock>("OperationStatus").Text.Contains("saved"))throw new Exception("scan "+Ctrl<SelectableTextBlock>("OperationStatus").Text);
- Console.WriteLine("headless standalone config and multi-folder scan passed");
- if(!Ctrl<Button>("FindFixes").IsEffectivelyEnabled)throw new Exception("selection not retained");
- void Review(bool accept){
-   Ctrl<Button>("FindFixes").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-   Wait(()=>view.OwnedWindows.Count>0||Ctrl<StackPanel>("Navigation").IsEnabled);
-   var dialog=view.OwnedWindows.OfType<CacheRepairWindow>().SingleOrDefault()??throw new Exception("no preview "+Ctrl<SelectableTextBlock>("OperationStatus").Text);
-   if(!dialog.FindControl<SelectableTextBlock>("Plan").Text.Contains("Fixable files  1"))throw new Exception("no repair plan");
-   dialog.FindControl<Button>(accept?"Apply":"Decline").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-   Wait(()=>Ctrl<StackPanel>("Navigation").IsEnabled);
- }
- var before=File.ReadAllBytes(path);
- Review(false);
- if(!File.Exists("ToSort/test.bin")||File.Exists(dest)||!before.SequenceEqual(File.ReadAllBytes(path)))throw new Exception("declining changed files");
- Review(true);
- if(!File.Exists(dest)||File.ReadAllText(dest)!="123456789"||!Ctrl<SelectableTextBlock>("OperationStatus").Text.Contains("Repairs saved"))throw new Exception("failed apply "+Ctrl<SelectableTextBlock>("OperationStatus").Text);
- Console.WriteLine("headless preview decline, retry and apply passed");
- view.Close();
-} finally {Environment.CurrentDirectory=origdir;sandbox.Delete(true);}
+finally { Environment.CurrentDirectory=cwd;tmp.Delete(true); }

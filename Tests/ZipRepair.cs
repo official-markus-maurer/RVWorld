@@ -31,8 +31,15 @@ try{
    game.ChildAdd(f);
  }
  DB.Write();DB.DirRoot=null;
- using var b=new CacheBrowser(path,default);
- using var updated=b.FindAndFix([b.ReadPage(b.Root,0,default)[0]],s=>{Console.WriteLine(s);return true;},default);
+ DB.ReadForDesktop(new ThreadWorker(null));
+ void Run(WorkerStart start){
+    var w=new ThreadWorker(start){wReport=m=>{if(m is bgwShowError e)Console.WriteLine(e.error);}};
+    w.Start();
+    if(w.CancellationPending)throw new Exception("worker failed");
+ }
+ Run(RomVaultCore.FindFix.FindFixes.ScanFiles);
+ if(DB.DirRoot.DirStatus.CountCanBeFixed()!=4) throw new Exception("wrong fix count "+DB.DirRoot.DirStatus.CountCanBeFixed());
+ Run(RomVaultCore.FixFile.Fix.PerformFixes);
  using(var actual=ZipFile.OpenRead(game.FullName)){
    if(actual.Entries.Count!=4)throw new Exception("wrong count");
    for(int i=1;i<=4;i++){

@@ -71,22 +71,13 @@ foreach(bool complete in new[]{false,true}){
  new ThreadWorker(FindFixes.ScanFiles).Start();
  var original=Status(full).ToArray();
  DB.DirRoot=null;
- using var browser=new CacheBrowser(Settings.rvSettings.CacheFile,default);
- var entries=browser.ReadPage(browser.Root,0,default);
- const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic;
- object New(Type type,params object[] args)=>Activator.CreateInstance(type,flags,null,args,null);
- Type Nested(string name)=>typeof(CacheBrowser).GetNestedType(name,System.Reflection.BindingFlags.NonPublic);
- object Call(object instance,string method,params object[] args)=>instance.GetType().GetMethod(method,flags).Invoke(instance,args);
- var token=CancellationToken.None;
- using var op=(IDisposable)New(typeof(CacheBrowser).Assembly.GetType("RomVaultCore.RvDB.CacheOperation"),token,null);
- using var reader=(IDisposable)New(Nested("BranchReader"),browser,entries,true,token);
- var pages=New(Nested("RepairPages"),reader,token);
- Call(op,"Load",reader);
- var report=(ReportStatus)Call(pages,"Find",Settings.rvSettings.CacheFile,null);
- var raw=(byte[])pages.GetType().GetField("_status",flags).GetValue(pages);
- var changes=raw.Select((v,i)=>(i,(RepStatus)v,original[i])).Where(t=>t.Item2!=0&&t.Item2!=t.Item3).ToArray();
- Console.WriteLine($"complete={complete} n={raw.Length} fixable={report.CountCanBeFixed()} differences={changes.Length}");
- foreach(var change in changes.Take(8))Console.WriteLine(change);
- if(changes.Length!=0||raw.Length!=original.Length)throw new Exception("mismatch");
+ DB.ReadForDesktop(new ThreadWorker(null));
+ var worker=new ThreadWorker(FindFixes.ScanFiles);
+ worker.Start();
+ if(worker.CancellationPending)throw new Exception("preview failed");
+ var current=Status(DB.DirRoot).ToArray();
+ Console.WriteLine($"complete={complete} n={current.Length} differences={current.Zip(original).Count(p=>p.First!=p.Second)}");
+ if(!original.SequenceEqual(current))throw new Exception("mismatch");
+ DB.Read(new ThreadWorker(null));
 }
 }finally{Environment.CurrentDirectory=prev;tmp.Delete(true);}

@@ -40,19 +40,21 @@ try{
  }
  DB.Write();DB.DirRoot=null;
  var original=File.ReadAllBytes(path);
- using var b=new CacheBrowser(path,default);
- bool stopped=false;
- try{b.FindAndFix([b.ReadPage(b.Root,0,default)[0]],_=>throw new Exception("bad cancel"),new CancellationToken(true));}
- catch(OperationCanceledException){stopped=true;}
- if(!stopped)throw new Exception();
- Console.WriteLine("before "+sw.Elapsed);
- using var updated=b.FindAndFix([b.ReadPage(b.Root,0,default)[0]],s=>{Console.WriteLine(s);return true;},default);
+ DB.ReadForDesktop(new ThreadWorker(null));
+ void Run(WorkerStart start){
+    var w=new ThreadWorker(start){wReport=m=>{if(m is bgwShowError e)Console.WriteLine(e.error);}};
+    w.Start();
+    if(w.CancellationPending)throw new Exception("worker failed");
+ }
+ Run(RomVaultCore.FindFix.FindFixes.ScanFiles);
+ if(DB.DirRoot.DirStatus.CountCanBeFixed()!=n) throw new Exception("wrong fix count "+DB.DirRoot.DirStatus.CountCanBeFixed());
+ Run(RomVaultCore.FixFile.Fix.PerformFixes);
  if(!File.ReadAllBytes(path+"Backup").SequenceEqual(original))throw new Exception("backup");
  for(int i=0;i<n;i++){
    if(!File.ReadAllBytes(Path.Combine(rom.FullName,$"target{i:D6}.bin")).SequenceEqual(BitConverter.GetBytes(i)))throw new Exception("contents");
  }
  if(Directory.GetFiles(".","*.index").Length!=0||Directory.GetFiles(".","*.edits").Length!=0) throw new Exception("leftovers");
  DB.Read(new ThreadWorker(null));
- if(DB.DirRoot.Child(0).ChildCount!=n+1 || DB.DirRoot.Child(0).Child(0).ChildCount!=100000 || DB.DirRoot.Child(1).ChildCount!=1 || DB.DirRoot.Child(1).Child(0).ChildCount!=100000 || updated.Root.Present!=100000+n) throw new Exception("wrong reload counts "+DB.DirRoot.Child(0).ChildCount+" "+DB.DirRoot.Child(1).ChildCount+" "+updated.Root.Present);
+ if(DB.DirRoot.Child(0).ChildCount!=n+1 || DB.DirRoot.Child(0).Child(0).ChildCount!=100000 || DB.DirRoot.Child(1).ChildCount!=1 || DB.DirRoot.Child(1).Child(0).ChildCount!=100000) throw new Exception("wrong reload counts "+DB.DirRoot.Child(0).ChildCount+" "+DB.DirRoot.Child(1).ChildCount+" ");
  Console.WriteLine("Repaired and verified "+n+" loose files in "+sw.Elapsed+" peak "+Process.GetCurrentProcess().PeakWorkingSet64);
 }finally{Environment.CurrentDirectory=previous;temp.Delete(true);}

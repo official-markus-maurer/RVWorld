@@ -48,16 +48,12 @@ try
     File.WriteAllText(Path.Combine(ts.FullName,"Untracked","external.txt"),"untouched");
     DB.Write();
     DB.DirRoot=null;
-    using var browser=new CacheBrowser(path,default);
-    var roots=browser.ReadPage(browser.Root,0,default);
-    browser.FindAndFix(roots,s=>{
-        Console.WriteLine(s);
-        if (!s.Contains("Folder renames  2")||!s.Contains("Fixable files  3"))throw new Exception("preview");
-        return false;
-    },default);
+    DB.ReadForDesktop(new ThreadWorker(null));
+    new ThreadWorker(RomVaultCore.FindFix.FindFixes.ScanFiles).Start();
+    if(DB.DirRoot.DirStatus.CountCanBeFixed()!=3) throw new Exception("preview");
     bool Named(string p,string name) => Directory.GetDirectories(p).Any(d=>Path.GetFileName(d)==name);
     if (!Named(rom.FullName,"library") || !Named(ts.FullName,"Used")) throw new Exception("decline");
-    using var updated=browser.FindAndFix(roots,_=>true,default);
+    new ThreadWorker(RomVaultCore.FixFile.Fix.PerformFixes).Start();
     if (!Named(rom.FullName,"Library") || !Named(set.Parent.FullName,"Sets") || !Named(rom.FullName,"locked")) throw new Exception("rename");
     foreach (var dir in new[]{"Used","Keep","Untracked"})
         if(File.ReadAllText(Path.Combine(set.FullName,dir+".bin"))!=dir)throw new Exception("repair");
