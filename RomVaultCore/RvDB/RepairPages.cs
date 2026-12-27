@@ -5,7 +5,7 @@ using System.Threading;
 
 namespace RomVaultCore.RvDB
 {
-    public sealed partial class CacheBrowser
+    internal sealed partial class DesktopCache
     {
         // Keep physical directories for paths and DAT tables. One location
         // covers a loose file or an entire archive, including its members.
@@ -32,7 +32,8 @@ namespace RomVaultCore.RvDB
             private readonly Dictionary<RvFile, Folder> _folders = new Dictionary<RvFile, Folder>();
             private readonly List<Item> _items = new List<Item>();
             private readonly BranchReader _reader;
-            private readonly CancellationToken _token;
+            private CancellationToken _token;
+            internal void Resume(CancellationToken token) => _token = token;
             private readonly RepairRouting _routing = new RepairRouting();
             private int _files;
 
@@ -57,7 +58,7 @@ namespace RomVaultCore.RvDB
                 if (!_folders.TryGetValue(parent, out Folder folder))
                     _folders[parent] = folder = new Folder { Node = parent, Dats = dats };
 
-                var record = CacheEntry.ReadHeader(_reader, false, type);
+                var record = CacheEntry.ReadHeader(_reader, type);
                 _reader.Validate(record.FlagsRead);
                 int count = record.IsDirectory ? record.Children : 1;
                 if (record.IsDirectory)
@@ -84,7 +85,7 @@ namespace RomVaultCore.RvDB
 
             private CacheEntry ReadMember()
             {
-                var member = CacheEntry.ReadHeader(_reader, false);
+                var member = CacheEntry.ReadHeader(_reader);
                 _reader.Validate(member.FlagsRead);
                 if (member.IsDirectory) throw new InvalidDataException("Expected an archive member.");
                 member.ReadTail(_reader);
@@ -100,7 +101,7 @@ namespace RomVaultCore.RvDB
                     if (RvFile.treeType(item.Folder.Node) == RvTreeRow.TreeSelect.UnSelected) continue;
                     if (_reader.BaseStream.Position != item.Offset)
                         _reader.BaseStream.Position = item.Offset;
-                    var record = CacheEntry.ReadHeader(_reader, false);
+                    var record = CacheEntry.ReadHeader(_reader);
                     if (record.IsDirectory)
                     {
                         for (int i = 0; i < item.Count; i++)

@@ -27,6 +27,7 @@ namespace RomVaultCore.RvDB
         public static long DivideProgress;
 
         public static RvFile DirRoot;
+        public static bool UsesFilePages => DesktopCache.Active != null;
 
         private static void OpenDefaultDB()
         {
@@ -56,8 +57,15 @@ namespace RomVaultCore.RvDB
 
         public static void Write()
         {
-            if (DirRoot is CacheBrowser.BranchRoot)
+            if (DirRoot is DesktopCache.BranchRoot)
                 return; // the paged session owns publication of the complete snapshot
+
+            if (DesktopCache.Active is DesktopCache desktop)
+            {
+                try { desktop.Save(DirRoot); }
+                catch (Exception ex) { ReportError.Show("Could not save the cache. " + ex.Message); }
+                return;
+            }
 
             string tname = Settings.rvSettings.CacheFile + "_tmp";
             if (File.Exists(tname))
@@ -116,8 +124,27 @@ namespace RomVaultCore.RvDB
             File.Move(tname, Settings.rvSettings.CacheFile);
         }
 
+        public static void ReadForDesktop(ThreadWorker worker)
+        {
+            string path = Settings.rvSettings.CacheFile;
+            if (File.Exists(path) && !path.Contains("3_2.Cache"))
+            {
+                var root = DesktopCache.Load(path, worker);
+                if (root != null)
+                {
+                    DesktopCache.Active?.Close();
+                    DirRoot = root;
+                    NormalizeToSortRoots();
+                    UpdateFixToSortStatus(root);
+                    return;
+                }
+            }
+            Read(worker);
+        }
+
         public static void Read(ThreadWorker thWrk)
         {
+            DesktopCache.Active?.Close();
             ThWrk = thWrk;
             string cacheFilename = Settings.rvSettings.CacheFile;
             if (!File.Exists(cacheFilename))
