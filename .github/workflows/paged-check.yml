@@ -1,0 +1,21 @@
+name: Paged cache validation
+on:
+  push:
+    branches: [ryuu/paged-cache-windows-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Build Avalonia
+        run: dotnet build ROMVaultAv/RomVaultAv.csproj -c Release -p:NuGetAudit=false
+      - name: Run disposable cache, replacement and recovery tests
+        run: dotnet run --file Tests/PagedCheck.cs -c Release -p:NuGetAudit=false
