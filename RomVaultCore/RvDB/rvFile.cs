@@ -405,7 +405,9 @@ namespace RomVaultCore.RvDB
         public void Write(BinaryWriter bw)
         {
             int countDirDats = _dirDats?.Count ?? 0;
-            int countChild = _children?.Count ?? 0;
+            var pages = (bw as CacheBrowser.PageWriter)?.Pages;
+            int deferred = pages?.DeferredCount(this) ?? 0;
+            int countChild = (_children?.Count ?? 0) + deferred;
 
             FileFlags fFlags = 0;
 
@@ -475,11 +477,14 @@ namespace RomVaultCore.RvDB
             if (countChild > 0)
             {
                 bw.Write(countChild);
-                for (int i = 0; i < countChild; i++)
-                {
-                    bw.Write((byte)_children[i].FileType);
-                    _children[i].Write(bw);
-                }
+                if (deferred != 0)
+                    pages.WriteChildren(this, bw);
+                else
+                    for (int i = 0; i < countChild; i++)
+                    {
+                        bw.Write((byte)_children[i].FileType);
+                        _children[i].Write(bw);
+                    }
             }
 
             /************* RvFile ************/
@@ -510,7 +515,7 @@ namespace RomVaultCore.RvDB
 
         public RvFile(BinaryReader br) : this(br, null, null, true) { }
 
-        private RvFile(BinaryReader br, List<RvDat> parentDirDats, RvFile parent, bool baseDir = false)
+        internal RvFile(BinaryReader br, List<RvDat> parentDirDats, RvFile parent, bool baseDir = false)
         {
             if (parent == null) // this is the top of the tree so set to FileType.Dir
                 FileType = FileType.Dir;
@@ -654,6 +659,10 @@ namespace RomVaultCore.RvDB
                 if (offsets != null) br.BaseStream.Position = offsets[i];
                 if (baseDir && i > 0)
                     _datStatus = DatStatus.InToSort;
+
+                if (offsets == null && FileType == FileType.Dir && br is CacheBrowser.BranchReader sparse &&
+                    sparse.DeferChild?.Invoke(this, parentDirDats) == true)
+                    continue;
 
                 RvFile tChild = new RvFile(br, parentDirDats, this);
                 _children?.Add(tChild);
@@ -806,6 +815,14 @@ namespace RomVaultCore.RvDB
             return _children[index];
         }
 
+        // The binary constructor already propagated the child's status.
+        internal void AttachReadChild(RvFile child)
+        {
+            ChildNameSearch(child, out int index);
+            while (index < _children.Count && RVSorters.CompareName(child, _children[index]) == 0) index++;
+            _children.Insert(index, child);
+        }
+
         public int ChildAdd(RvFile child)
         {
             ChildNameSearch(child, out int index);
@@ -888,6 +905,8 @@ namespace RomVaultCore.RvDB
 
 
         // this is called when adding/removing a child item to/from a directory
+        internal void DetachStatus(RvFile child) => RepStatusUpTreeAddRemove(child, -1);
+
         private void RepStatusUpTreeAddRemove(RvFile addRemoveItem, int addRemove)
         {
             // add the status of this child item.
