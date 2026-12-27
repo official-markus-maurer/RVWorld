@@ -32,6 +32,7 @@ namespace RomVaultCore.RvDB
                 _status = new byte[_files];
                 _next = new int[_files];
                 int count = 1 + _files / 65536;
+                bool completeOnly = Settings.rvSettings.DatRules.Any(rule => rule.CompleteOnly);
                 if (_routing.NeedsSecondaryPass)
                 {
                     progress?.Report("Connecting secondary hashes…");
@@ -47,6 +48,11 @@ namespace RomVaultCore.RvDB
                         VisitMembers((id, ordinal, entry) =>
                         {
                             if (entry.Got == GotStatus.FileLocked) return;
+                            if (!completeOnly && _routing.IsolatedCorrect(entry, _items[id].Folder.Node.IsInToSort))
+                            {
+                                _status[ordinal] = (byte)RepStatus.Correct;
+                                return;
+                            }
                             int partition = _routing.Partition(entry, count);
                             if (source.BaseStream.Position != entry.Offset) source.BaseStream.Position = entry.Offset;
                             int length = checked((int)(_reader.BaseStream.Position - entry.Offset));
@@ -61,10 +67,11 @@ namespace RomVaultCore.RvDB
                         progress?.Report($"Finding fixes… {i + 1:N0} of {count:N0}");
                         Match(buckets, i, totals);
                     }
-                    if (Settings.rvSettings.DatRules.Any(rule => rule.CompleteOnly))
+                    if (completeOnly)
                         CheckSets(DB.DirRoot.Child(0));
                     if (_incomplete.Count != 0)
                     {
+                        _targets.Clear();
                         totals = new ReportStatus();
                         for (int i = 0; i < count; i++)
                         {
@@ -105,24 +112,14 @@ namespace RomVaultCore.RvDB
                 foreach (var group in groups)
                 {
                     if (_incomplete.Count != 0) Recheck(group);
-                    // Link in matching order. A negative last link encodes
-                    // the head so any member can reconstruct its own family.
-                    Member first = null, previous = null;
-                    foreach (var file in group.Files)
-                    {
-                        if (!(file is Member m)) continue; // synthetic zero
-                        if (first == null) first = m;
-                        if (previous != null) _next[previous.Ordinal] = m.Ordinal + 1;
-                        previous = m;
-                    }
-                    if (previous != null) _next[previous.Ordinal] = ~first.Ordinal;
+                    Link(group);
                 }
                 foreach (Member member in got.Concat(missing))
                 {
                     if (_incomplete.Count == 0 && member.IsInToSort && member.Size == 0 && _items[member.Id].Archive)
                     {
                         if (!_zeroEntries.TryGetValue(member.Id, out var zeros))
-                            _zeroEntries[member.Id] = zeros = new List<int>();
+                            _zeroEntries[member.Id] = zeros = new HashSet<int>();
                         zeros.Add(member.Ordinal);
                     }
                     _status[member.Ordinal] = (byte)member.RepStatus;

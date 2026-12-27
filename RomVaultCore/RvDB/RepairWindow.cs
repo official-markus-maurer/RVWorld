@@ -39,7 +39,7 @@ namespace RomVaultCore.RvDB
                 return node;
             }
 
-            private RvFile Resolve(int ordinal)
+            private RvFile Resolve(int ordinal, bool load = true)
             {
                 int low = 0, high = _items.Count;
                 while (low < high)
@@ -50,10 +50,19 @@ namespace RomVaultCore.RvDB
                     else if (ordinal >= item.First + item.Count) low = id + 1;
                     else
                     {
+                        if (!load && !_open.ContainsKey(id)) return null;
                         RvFile node = Open(id);
                         if (node == null || !item.Archive) return node;
-                        int index = _remaining.TryGetValue(id, out var map)
-                            ? Array.BinarySearch(map, ordinal) : ordinal - item.First;
+                        _remaining.TryGetValue(id, out var map);
+                        if (node.ChildCount != (map?.Length ?? item.Count))
+                        {
+                            // Source cleanup already removed members in this
+                            // window. The persisted ordinal map is now stale.
+                            for (int i = 0; i < node.ChildCount; i++)
+                                if (_ordinals[node.Child(i)] == ordinal) return node.Child(i);
+                            return null;
+                        }
+                        int index = map != null ? Array.BinarySearch(map, ordinal) : ordinal - item.First;
                         return index < 0 ? null : node.Child(index);
                     }
                 }
@@ -65,8 +74,12 @@ namespace RomVaultCore.RvDB
             private void PrepareFile(RvFile file)
             {
                 if (file.FileGroup != null || !_ordinals.TryGetValue(file, out int index)) return;
-                if (_next[index] == 0) return;
-                if (file.Size == 0 && DBHelper.IsZeroLengthFile(file))
+                if (_next[index] == 0)
+                {
+                    if (file.RepStatus == RepStatus.Correct && file.CRC != null) _ = new FileGroup(file);
+                    return;
+                }
+                if (DBHelper.IsZeroLengthFile(file))
                 {
                     new FileGroup(RvFile.MakeFileZero()).MergeFileIntoGroup(file);
                     return;
@@ -77,8 +90,7 @@ namespace RomVaultCore.RvDB
                     return;
                 }
 
-                while (_next[index] > 0) index = _next[index] - 1;
-                index = ~_next[index];
+                index = Head(index);
                 FileGroup group = null;
                 while (true)
                 {
@@ -92,6 +104,29 @@ namespace RomVaultCore.RvDB
                     }
                     if (_next[index] < 0) break;
                     index = _next[index] - 1;
+                }
+                if (file.FileGroup == null)
+                {
+                    if (group == null) throw new IOException("Repair source unavailable. Rescan before retrying.");
+                    if (file.HeaderFileType != HeaderFileType.Nothing && FileGroup.FindAltExactMatch(group, file) &&
+                        (group.AltCRC != null || group.AltSHA1 != null || group.AltMD5 != null))
+                        group.MergeAltFileIntoGroup(file);
+                    else group.MergeFileIntoGroup(file);
+                }
+            }
+
+            private void OpenSiblings(int id)
+            {
+                Item item = _items[id];
+                if (item.Archive) return;
+                List<int> siblings = item.Folder.Items;
+                int first = siblings.BinarySearch(id);
+                while (first > 0 && _items[siblings[first]].SameName) first--;
+                for (int i = first; i < siblings.Count && (i == first || _items[siblings[i]].SameName); i++)
+                {
+                    if (siblings[i] == id) continue;
+                    RvFile other = Open(siblings[i]);
+                    if (other != null && other.Parent != null) PrepareFile(other);
                 }
             }
 
