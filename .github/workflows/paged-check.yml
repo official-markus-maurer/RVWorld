@@ -31,3 +31,15 @@ jobs:
         run: dotnet run --file Tests/Shared.cs -c Release -p:NuGetAudit=false
       - name: Navigate and run a repair in the headless Avalonia window
         run: dotnet run --file Tests/PagedUi.cs -c Release -p:NuGetAudit=false
+      - name: Apply 5,000 repairs and verify a 10.4 GB cache after replacement
+        env:
+          DOTNET_GCHeapHardLimit: a0000000
+        run: |
+          $volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetTempPath()))
+          Write-Host "Free space on temporary volume" $volume.AvailableFreeSpace
+          if ($volume.AvailableFreeSpace -lt 23GB) {
+            $work = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\compressed-cache"
+            compact.exe /c $work.FullName
+            $env:TEMP = $env:TMP = $work.FullName
+          }
+          dotnet run --file Tests/LargeApply.cs -c Release -p:NuGetAudit=false
