@@ -19,3 +19,11 @@ jobs:
         run: dotnet build ROMVaultAv/RomVaultAv.csproj -c Release -p:NuGetAudit=false
       - name: Run disposable cache, replacement and recovery tests
         run: dotnet run --file Tests/PagedCheck.cs -c Release -p:NuGetAudit=false
+      - name: Compare statuses across partitions with Complete Only on and off
+        run: dotnet run --file Tests/Parity.cs -c Release -p:NuGetAudit=false
+      - name: Test cross-window repair with 210,000 entries
+        run: dotnet run --file Tests/Stress.cs -c Release -p:NuGetAudit=false
+      - name: Rebuild ZIP and preserve unused source member
+        run: dotnet run --file Tests/ZipRepair.cs -c Release -p:NuGetAudit=false
+      - name: Check missing-source recovery
+        run: dotnet run --file Tests/PagedFailure.cs -c Release -p:NuGetAudit=false
